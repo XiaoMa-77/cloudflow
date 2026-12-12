@@ -6,10 +6,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --test tests/fileHash.test.js",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@noble/hashes": "2.0.1",
     "axios": "^1.13.6",
     "element-plus": "^2.13.5",
     "marked": "^15.0.12",

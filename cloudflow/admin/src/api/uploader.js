@@ -1,3 +1,4 @@
+import { computeSha256 } from './fileHash.js'
 import {
   checkInstantUploadApi,
   completeChunkUploadApi,
@@ -8,26 +9,7 @@ import {
 
 const CHUNK_SIZE = 4 * 1024 * 1024 // 4MB 分片
 const DIRECT_UPLOAD_LIMIT = 8 * 1024 * 1024 // ≤8MB 直接整文件上传
-const HASH_MAX_SIZE = 64 * 1024 * 1024 // ≤64MB 计算整文件哈希（超出则跳过秒传，改由服务端合并后去重）
 const MAX_CHUNK_RETRIES = 3
-
-/**
- * 计算文件 SHA-256（Web Crypto），返回 hex 字符串；文件过大或环境不支持时返回空串。
- */
-async function computeSha256(file) {
-  if (file.size > HASH_MAX_SIZE || !window.crypto?.subtle) {
-    return ''
-  }
-  try {
-    const buffer = await file.arrayBuffer()
-    const digest = await window.crypto.subtle.digest('SHA-256', buffer)
-    return Array.from(new Uint8Array(digest))
-      .map((byte) => byte.toString(16).padStart(2, '0'))
-      .join('')
-  } catch (error) {
-    return ''
-  }
-}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -47,6 +29,9 @@ export async function smartUploadFile({ file, parentId, onProgress }) {
   let contentHash = ''
   if (file.size > 0) {
     report('hashing', 5)
+    if (file.size > 2 * 1024 ** 3) {
+      throw new Error('文件大小超出单文件上限（2GB）')
+    }
     contentHash = await computeSha256(file)
   }
   if (contentHash) {

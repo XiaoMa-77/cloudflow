@@ -104,3 +104,52 @@ def test_parse_received_normalizes_input():
     assert _parse_received("3,1,2") == [1, 2, 3]
     assert _parse_received("1,1,2") == [1, 2]      # 去重
     assert _parse_received("1, x, 02") == [1, 2]   # 容忍脏数据与前导零
+
+
+def test_resume_scoped_to_destination_layout_and_digest(app, user_id):
+    from services.file_manager import create_folder
+
+    with app.app_context():
+        folder = create_folder(user_id, None, "other")
+        payload = dict(_payload("resume.bin", 5, 1), contentHash="a" * 64)
+        first = init_chunk_upload(user_id, payload)
+        save_chunk(user_id, first["uploadId"], 0, b"hello")
+        for change in ({"parentId": folder["id"]}, {"chunkSize": 512 * 1024},
+                       {"contentHash": "b" * 64}, {"totalChunks": 2}):
+            other = init_chunk_upload(user_id, payload | change)
+            assert other["uploadId"] != first["uploadId"]
+            assert other["uploadedChunks"] == []
+
+
+def test_digest_mismatch_never_creates_blob(app, user_id):
+    with app.app_context():
+        payload = dict(_payload("bad.bin", 5, 1), contentHash="0" * 64)
+        token = init_chunk_upload(user_id, payload)["uploadId"]
+        save_chunk(user_id, token, 0, b"hello")
+        with pytest.raises(FileManagerError, match="SHA-256"):
+            complete_chunk_upload(user_id, token)
+        assert FileBlob.query.count() == 0
+
+
+def test_quota_change_does_not_increment_existing_blob(app, user_id):
+    _upload_two_chunks(app, user_id, "a.bin", b"abc", b"de")
+    with app.app_context():
+        token = init_chunk_upload(user_id, _payload("b.bin", 5, 1))["uploadId"]
+        save_chunk(user_id, token, 0, b"abcde")
+        user = db.session.get(User, user_id)
+        user.space_limit_bytes = user.used_space_bytes
+        db.session.commit()
+        with pytest.raises(FileManagerError, match="存储空间不足"):
+            complete_chunk_upload(user_id, token)
+        assert FileBlob.query.one().ref_count == 1
+
+
+def test_instant_upload_rejects_inconsistent_size(app, user_id):
+    from services.file_manager import check_instant_upload
+
+    _upload_two_chunks(app, user_id, "first.bin", b"abc", b"de")
+    with app.app_context():
+        blob = FileBlob.query.one()
+        result = check_instant_upload(user_id, None, "other.bin", 1, blob.content_hash)
+        assert result == {"instant": False}
+        assert blob.ref_count == 1

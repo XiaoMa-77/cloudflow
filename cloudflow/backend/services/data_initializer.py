@@ -443,6 +443,7 @@ def init_database():
 
 
 def _patch_sqlite_schema():
+    _ensure_columns('upload_session', {'expected_hash': "TEXT NOT NULL DEFAULT ''"})
     _ensure_columns(
         'file_node',
         {

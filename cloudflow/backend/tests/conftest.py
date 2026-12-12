@@ -26,12 +26,9 @@ def app(tmp_path):
     import app as app_module
     import routes.share_public as share_public
     import services.ai_text_analysis as ai_text_analysis
-    import services.chunk_upload as chunk_upload
     import services.file_manager as file_manager
-    import services.recycle_service as recycle_service
 
-    for module in (app_module, share_public, ai_text_analysis,
-                   recycle_service, chunk_upload):
+    for module in (app_module, share_public, ai_text_analysis):
         module.UPLOAD_DIR = upload_dir
     file_manager.UPLOAD_DIR = upload_dir
     file_manager.BLOB_DIR = upload_dir / "blobs"

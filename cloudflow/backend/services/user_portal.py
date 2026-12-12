@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime
-
 from sqlalchemy import func
 
+from db_time import utc_now
 from extensions import db
 from models import ActivityRecord, AiAnalysisRecord, FavoriteRecord, FileNode, RecycleRecord, ShareRecord, User
 from services.ai_text_analysis import (
@@ -18,7 +17,7 @@ def record_activity(user_id: int, file_name: str, action: str) -> None:
     if not file_name or not action:
         return
 
-    db.session.add(ActivityRecord(user_id=user_id, file_name=file_name, action=action, created_at=datetime.utcnow()))
+    db.session.add(ActivityRecord(user_id=user_id, file_name=file_name, action=action, created_at=utc_now()))
 
     # Keep recent activity records bounded per user.
     old_rows = (
@@ -158,8 +157,8 @@ def run_ai_analysis(user_id: int, node_id: int) -> dict:
         file_type=extension,
         summary='任务已加入分析队列，请稍候刷新查看结果。',
         status='分析中',
-        created_at=datetime.utcnow(),
-        updated_at=datetime.utcnow(),
+        created_at=utc_now(),
+        updated_at=utc_now(),
     )
     db.session.add(record)
     db.session.flush()
@@ -183,7 +182,7 @@ def process_ai_analysis_task(record_id: int) -> None:
     if not node or node.node_type != 'file':
         record.status = '失败'
         record.summary = '源文件不存在或不可访问，无法继续分析。'
-        record.updated_at = datetime.utcnow()
+        record.updated_at = utc_now()
         db.session.commit()
         return
 
@@ -191,7 +190,7 @@ def process_ai_analysis_task(record_id: int) -> None:
     if extension not in AI_SUPPORTED_EXTENSIONS:
         record.status = '失败'
         record.summary = '当前文件类型不在 AI 分析支持范围内。'
-        record.updated_at = datetime.utcnow()
+        record.updated_at = utc_now()
         db.session.commit()
         return
 
@@ -207,7 +206,7 @@ def process_ai_analysis_task(record_id: int) -> None:
 
         record.status = '已完成'
         record.summary = summary
-        record.updated_at = datetime.utcnow()
+        record.updated_at = utc_now()
         record_activity(user_id=record.user_id, file_name=node.name, action='完成 AI 分析')
 
         # 顺带建立/刷新语义索引，供智能搜索使用
@@ -220,12 +219,12 @@ def process_ai_analysis_task(record_id: int) -> None:
     except FileManagerError as exc:
         record.status = '失败'
         record.summary = exc.message
-        record.updated_at = datetime.utcnow()
+        record.updated_at = utc_now()
         record_activity(user_id=record.user_id, file_name=node.name, action='AI 分析失败')
     except Exception:
         record.status = '失败'
         record.summary = 'AI 繁忙，请稍后重试'
-        record.updated_at = datetime.utcnow()
+        record.updated_at = utc_now()
         record_activity(user_id=record.user_id, file_name=node.name, action='AI 分析失败')
 
     db.session.commit()

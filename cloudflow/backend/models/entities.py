@@ -1,5 +1,4 @@
-from datetime import datetime
-
+from db_time import utc_now
 from extensions import db
 
 
@@ -12,8 +11,8 @@ class User(db.Model):
     status = db.Column(db.String(16), nullable=False, default='ACTIVE')
     used_space_bytes = db.Column(db.Integer, nullable=False, default=0)
     space_limit_bytes = db.Column(db.Integer, nullable=False, default=20 * 1024 * 1024 * 1024)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class AdminUser(db.Model):
@@ -22,8 +21,8 @@ class AdminUser(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(64), unique=True, nullable=False, index=True)
     password = db.Column(db.String(128), nullable=False)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class AuthSession(db.Model):
@@ -34,7 +33,7 @@ class AuthSession(db.Model):
     role = db.Column(db.String(16), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
     admin_user_id = db.Column(db.Integer, db.ForeignKey('admin_user.id'), nullable=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
 
 
 class FileRecord(db.Model):
@@ -47,8 +46,8 @@ class FileRecord(db.Model):
     folder_name = db.Column(db.String(128), nullable=False, default='根目录')
     size_bytes = db.Column(db.Integer, nullable=False, default=0)
     is_deleted = db.Column(db.Boolean, nullable=False, default=False, index=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class FileNode(db.Model):
@@ -64,8 +63,8 @@ class FileNode(db.Model):
     mime_type = db.Column(db.String(128), nullable=False, default='')
     storage_rel_path = db.Column(db.String(512), nullable=False, default='')
     content_hash = db.Column(db.String(64), nullable=False, default='', index=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class FileBlob(db.Model):
@@ -78,8 +77,8 @@ class FileBlob(db.Model):
     size_bytes = db.Column(db.Integer, nullable=False, default=0)
     storage_rel_path = db.Column(db.String(512), nullable=False, default='')
     ref_count = db.Column(db.Integer, nullable=False, default=0)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class EmbeddingChunk(db.Model):
@@ -95,7 +94,7 @@ class EmbeddingChunk(db.Model):
     embedding = db.Column(db.LargeBinary, nullable=False, default=b'')
     dim = db.Column(db.Integer, nullable=False, default=0)
     model = db.Column(db.String(64), nullable=False, default='', index=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
 
 
 class UploadSession(db.Model):
@@ -111,10 +110,11 @@ class UploadSession(db.Model):
     total_bytes = db.Column(db.Integer, nullable=False, default=0)
     chunk_size = db.Column(db.Integer, nullable=False, default=0)
     total_chunks = db.Column(db.Integer, nullable=False, default=0)
+    expected_hash = db.Column(db.String(64), nullable=False, default='')
     received_chunks = db.Column(db.Text, nullable=False, default='')
     status = db.Column(db.String(16), nullable=False, default='UPLOADING', index=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class FavoriteRecord(db.Model):
@@ -123,7 +123,7 @@ class FavoriteRecord(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
     file_node_id = db.Column(db.Integer, db.ForeignKey('file_node.id'), nullable=False, index=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
 
 
 class AiAnalysisRecord(db.Model):
@@ -136,8 +136,8 @@ class AiAnalysisRecord(db.Model):
     file_type = db.Column(db.String(32), nullable=False, default='other')
     summary = db.Column(db.Text, nullable=False, default='')
     status = db.Column(db.String(24), nullable=False, default='已完成', index=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now, index=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class ActivityRecord(db.Model):
@@ -147,7 +147,7 @@ class ActivityRecord(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
     file_name = db.Column(db.String(255), nullable=False)
     action = db.Column(db.String(128), nullable=False)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now, index=True)
 
 
 class ShareRecord(db.Model):
@@ -162,8 +162,8 @@ class ShareRecord(db.Model):
     status = db.Column(db.String(16), nullable=False, default='生效中', index=True)
     expires_at = db.Column(db.DateTime, nullable=False)
     visit_count = db.Column(db.Integer, nullable=False, default=0)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class RecycleRecord(db.Model):
@@ -178,9 +178,9 @@ class RecycleRecord(db.Model):
     storage_rel_path = db.Column(db.String(512), nullable=False, default='')
     content_hash = db.Column(db.String(64), nullable=False, default='')
     size_bytes = db.Column(db.Integer, nullable=False, default=0)
-    deleted_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    deleted_at = db.Column(db.DateTime, nullable=False, default=utc_now)
     remaining_days = db.Column(db.Integer, nullable=False, default=30)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
 
 
 class TodoItem(db.Model):
@@ -193,8 +193,8 @@ class TodoItem(db.Model):
     due_date = db.Column(db.Date, nullable=True)
     priority = db.Column(db.String(16), nullable=False, default='medium')
     completed = db.Column(db.Boolean, nullable=False, default=False)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class LongTermTask(db.Model):
@@ -207,8 +207,8 @@ class LongTermTask(db.Model):
     progress = db.Column(db.Integer, nullable=False, default=0)
     end_date = db.Column(db.Date, nullable=True)
     status = db.Column(db.String(16), nullable=False, default='进行中')
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class PasswordEntry(db.Model):
@@ -220,5 +220,5 @@ class PasswordEntry(db.Model):
     username = db.Column(db.String(255), nullable=False)
     password = db.Column(db.String(255), nullable=False)
     note = db.Column(db.Text, nullable=False, default='')
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)

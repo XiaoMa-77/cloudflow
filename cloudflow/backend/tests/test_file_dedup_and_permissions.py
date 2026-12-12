@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import datetime, timedelta
+from datetime import timedelta
 from io import BytesIO
 
+from db_time import utc_now
 from extensions import db
 from models import AdminUser, AuthSession, FileBlob, FileNode, RecycleRecord, ShareRecord, User
 
@@ -59,7 +60,7 @@ def _upload_small_file(client, headers, name="report.txt", content=b"cloudflow-d
     assert resp.status_code == 200, resp.get_data(as_text=True)
     node_id = resp.get_json()["data"]["id"]
     with client.application.app_context():
-        node = FileNode.query.get(node_id)
+        node = db.session.get(FileNode, node_id)
         content_hash = node.content_hash
     return node_id, content_hash
 
@@ -146,7 +147,7 @@ def test_cross_user_node_access_is_forbidden(app):
     )
     assert rename.status_code == 404
     with app.app_context():
-        assert FileNode.query.get(node_id).name == "secret.txt"
+        assert db.session.get(FileNode, node_id).name == "secret.txt"
 
 
 def test_role_based_access_control(app):
@@ -204,9 +205,9 @@ def test_public_share_validation(app):
 
     # 重新生效并置为过期
     with app.app_context():
-        share = ShareRecord.query.get(share_id)
+        share = db.session.get(ShareRecord, share_id)
         share.status = "生效中"
-        share.expires_at = datetime.utcnow() - timedelta(days=1)
+        share.expires_at = utc_now() - timedelta(days=1)
         db.session.commit()
     assert client.get(f"/share/{token}").status_code == 409  # 已过期
 
@@ -240,3 +241,30 @@ def test_delete_and_restore_roundtrip(app):
         assert RecycleRecord.query.filter_by(user_id=uid).count() == 0
         assert FileNode.query.filter_by(user_id=uid, name="keep.txt", node_type="file").count() == 1
         assert FileBlob.query.filter_by(content_hash=content_hash).one().ref_count == 1
+
+
+def test_shared_blob_refcount_tracks_recycle_purge_and_restored_storage(app):
+    from config import UPLOAD_DIR
+
+    uid, headers = _make_user(app, "purge-shared")
+    client = app.test_client()
+    first, digest = _upload_small_file(client, headers, "one.txt")
+    second, _ = _upload_small_file(client, headers, "two.txt")
+    assert client.delete(f"/api/files/nodes/{first}", headers=headers).status_code == 200
+    with app.app_context():
+        recycle_id = RecycleRecord.query.filter_by(user_id=uid).one().id
+        path = UPLOAD_DIR / FileBlob.query.filter_by(content_hash=digest).one().storage_rel_path
+    assert client.delete(f"/api/recycle/{recycle_id}", headers=headers).status_code == 200
+    with app.app_context():
+        assert FileBlob.query.filter_by(content_hash=digest).one().ref_count == 1
+    assert path.is_file()
+    path.unlink()  # Simulate missing storage in the fixture's temporary upload directory.
+    third, _ = _upload_small_file(client, headers, "three.txt")
+    with app.app_context():
+        assert FileBlob.query.filter_by(content_hash=digest).one().ref_count == 2
+    for node_id in (second, third):
+        assert client.delete(f"/api/files/nodes/{node_id}", headers=headers).status_code == 200
+    assert client.delete("/api/recycle/clear", headers=headers).status_code == 200
+    assert not path.exists()
+    with app.app_context():
+        assert FileBlob.query.filter_by(content_hash=digest).first() is None

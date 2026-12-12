@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
 
 from flask import Blueprint, send_file
 
 from config import UPLOAD_DIR
+from db_time import utc_now
 from extensions import db
 from models import FileNode, ShareRecord
 from utils.response import error
@@ -31,7 +31,7 @@ def download_shared_file(token: str):
     if share.status != '生效中':
         return error(message='分享已取消或失效', code=409)
 
-    if share.expires_at < datetime.utcnow():
+    if share.expires_at < utc_now():
         return error(message='分享已过期', code=409)
 
     parsed = _parse_token(token)

@@ -2,6 +2,7 @@ from functools import wraps
 
 from flask import g, request
 
+from extensions import db
 from models import AdminUser, AuthSession, User
 from utils.response import error
 
@@ -23,7 +24,7 @@ def get_current_identity():
         return None
 
     if session.role == 'USER' and session.user_id:
-        user = User.query.get(session.user_id)
+        user = db.session.get(User, session.user_id)
         if not user:
             return None
         return {
@@ -38,7 +39,7 @@ def get_current_identity():
         }
 
     if session.role == 'ADMIN' and session.admin_user_id:
-        admin = AdminUser.query.get(session.admin_user_id)
+        admin = db.session.get(AdminUser, session.admin_user_id)
         if not admin:
             return None
         return {

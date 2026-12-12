@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,6 +10,7 @@ from sqlalchemy import case, func
 from werkzeug.datastructures import FileStorage
 
 from config import UPLOAD_DIR
+from db_time import utc_now
 from extensions import db
 from models import EmbeddingChunk, FavoriteRecord, FileBlob, FileNode, RecycleRecord, ShareRecord, User
 
@@ -161,7 +162,7 @@ def create_folder(user_id: int, parent_id: int | None, name: str) -> dict:
         mime_type='',
         storage_rel_path='',
         size_bytes=0,
-        updated_at=datetime.utcnow(),
+        updated_at=utc_now(),
     )
     db.session.add(node)
     from services.user_portal import record_activity
@@ -204,7 +205,8 @@ def upload_file(user_id: int, parent_id: int | None, upload: FileStorage) -> dic
     if not mime_type:
         mime_type = PREVIEW_MIME_BY_EXTENSION.get(extension, '')
 
-    content_hash, storage_rel_path, _ = _store_blob_from_bytes(file_bytes)
+    content_hash = hashlib.sha256(file_bytes).hexdigest()
+    storage_rel_path = _store_blob(content_hash, file_bytes)
 
     node = _create_file_node(
         user_id=user_id,
@@ -239,7 +241,9 @@ def check_instant_upload(user_id: int, parent_id: int | None, file_name: str, si
     if not absolute_path.exists() or not absolute_path.is_file():
         return {'instant': False}
 
-    size = int(size_bytes or blob.size_bytes or 0)
+    size = absolute_path.stat().st_size
+    if size_bytes != size or blob.size_bytes != size:
+        return {'instant': False}
     user = User.query.filter_by(id=user_id).first()
     if not user:
         raise FileManagerError('用户不存在', code=404)
@@ -250,7 +254,7 @@ def check_instant_upload(user_id: int, parent_id: int | None, file_name: str, si
     safe_name = _resolve_duplicate_name(user_id, parent.id, original_name)
     extension = _extract_extension(safe_name)
     blob.ref_count = (blob.ref_count or 0) + 1
-    blob.updated_at = datetime.utcnow()
+    blob.updated_at = utc_now()
 
     node = _create_file_node(
         user_id=user_id,
@@ -266,36 +270,28 @@ def check_instant_upload(user_id: int, parent_id: int | None, file_name: str, si
     return {'instant': True, 'entry': _serialize_node(node, 0, is_favorite=False)}
 
 
-def _store_blob_from_bytes(file_bytes: bytes) -> tuple[str, str, bool]:
-    """按内容指纹落盘：命中已有 blob 则复用（去重），否则写入 blobs/<xx>/<hash>。"""
-    content_hash = hashlib.sha256(file_bytes).hexdigest()
+def _store_blob(content_hash: str, source: bytes | Path) -> str:
+    """直传和分片合并共用去重逻辑。调用方负责校验配额并提交文件节点。"""
     blob = FileBlob.query.filter_by(content_hash=content_hash).first()
-
-    if blob and blob.storage_rel_path:
-        absolute_path = UPLOAD_DIR / Path(blob.storage_rel_path)
-        if absolute_path.exists() and absolute_path.is_file():
-            blob.ref_count = (blob.ref_count or 0) + 1
-            blob.updated_at = datetime.utcnow()
-            return content_hash, blob.storage_rel_path, False
-
-    rel_path = str(Path('blobs') / content_hash[:2] / content_hash)
-    absolute_path = UPLOAD_DIR / Path(rel_path)
-    absolute_path.parent.mkdir(parents=True, exist_ok=True)
-    absolute_path.write_bytes(file_bytes)
-
-    if blob:
-        blob.size_bytes = len(file_bytes)
-        blob.storage_rel_path = rel_path
-        blob.updated_at = datetime.utcnow()
-    else:
-        blob = FileBlob(
-            content_hash=content_hash,
-            size_bytes=len(file_bytes),
-            storage_rel_path=rel_path,
-            ref_count=1,
-        )
+    size = source.stat().st_size if isinstance(source, Path) else len(source)
+    if blob is None:
+        blob = FileBlob(content_hash=content_hash, ref_count=0)
         db.session.add(blob)
-    return content_hash, rel_path, True
+
+    path = UPLOAD_DIR / (blob.storage_rel_path or '')
+    if not path.is_file() or path.stat().st_size != size:
+        path = BLOB_DIR / content_hash[:2] / content_hash
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(source, Path):
+            source.replace(path)
+        else:
+            path.write_bytes(source)
+        blob.storage_rel_path = str(path.relative_to(UPLOAD_DIR))
+
+    blob.ref_count += 1
+    blob.size_bytes = size
+    blob.updated_at = utc_now()
+    return blob.storage_rel_path
 
 
 def _create_file_node(user_id: int, parent: FileNode, name: str, extension: str, mime_type: str,
@@ -310,7 +306,7 @@ def _create_file_node(user_id: int, parent: FileNode, name: str, extension: str,
         storage_rel_path=storage_rel_path,
         content_hash=content_hash,
         size_bytes=size_bytes,
-        updated_at=datetime.utcnow(),
+        updated_at=utc_now(),
     )
     db.session.add(node)
     from services.user_portal import recalculate_user_storage, record_activity
@@ -326,22 +322,21 @@ def release_storage_reference(storage_rel_path: str, content_hash: str = '') -> 
     if not storage_rel_path:
         return
 
-    still_referenced = (
-        FileNode.query.filter(FileNode.storage_rel_path == storage_rel_path).first() is not None
-        or RecycleRecord.query.filter(RecycleRecord.storage_rel_path == storage_rel_path).first() is not None
+    remaining = (
+        FileNode.query.filter_by(storage_rel_path=storage_rel_path).count()
+        + RecycleRecord.query.filter_by(storage_rel_path=storage_rel_path).count()
     )
-    if still_referenced:
+    blob = FileBlob.query.filter_by(content_hash=content_hash, storage_rel_path=storage_rel_path).first()
+    if remaining:
+        if blob:
+            blob.ref_count = remaining
         return
 
-    absolute_path = UPLOAD_DIR / Path(storage_rel_path)
-    if absolute_path.exists() and absolute_path.is_file():
+    absolute_path = UPLOAD_DIR / storage_rel_path
+    if absolute_path.is_file():
         absolute_path.unlink(missing_ok=True)
-
-    normalized_hash = (content_hash or '').strip().lower()
-    if normalized_hash:
-        blob = FileBlob.query.filter_by(content_hash=normalized_hash).first()
-        if blob:
-            db.session.delete(blob)
+    if blob:
+        db.session.delete(blob)
 
 
 def get_download_payload(user_id: int, node_id: int) -> dict:
@@ -429,7 +424,7 @@ def rename_node(user_id: int, node_id: int, name: str) -> dict:
     target.name = next_name
     if target.node_type == 'file':
         target.extension = _extract_extension(next_name)
-    target.updated_at = datetime.utcnow()
+    target.updated_at = utc_now()
     from services.user_portal import record_activity
 
     record_activity(user_id=user_id, file_name=target.name, action='重命名文件')
@@ -447,7 +442,7 @@ def delete_node(user_id: int, node_id: int) -> dict:
     descendants = _collect_subtree_ids(node_id, all_nodes)
 
     recycle_count = 0
-    now = datetime.utcnow()
+    now = utc_now()
     for node in all_nodes:
         if node.id not in descendants or node.node_type != 'file':
             continue
@@ -492,7 +487,7 @@ def create_share(user_id: int, node_id: int, expire_days: int = 7, share_host: s
     if expire_days < 1 or expire_days > 30:
         raise FileManagerError('分享有效期需在 1 到 30 天之间', code=400)
 
-    now = datetime.utcnow()
+    now = utc_now()
     base = (share_host or '').rstrip('/')
     if not base:
         base = 'https://localhost'
@@ -547,7 +542,7 @@ def paste_node(user_id: int, source_id: int, target_folder_id: int, mode: str) -
 
         source.parent_id = target_folder.id
         source.name = _resolve_duplicate_name(user_id, target_folder.id, source.name, exclude_id=source.id)
-        source.updated_at = datetime.utcnow()
+        source.updated_at = utc_now()
         from services.user_portal import record_activity
 
         record_activity(user_id=user_id, file_name=source.name, action='移动文件')
@@ -580,7 +575,7 @@ def _copy_subtree(user_id: int, source: FileNode, parent_id: int) -> FileNode:
         storage_rel_path=source.storage_rel_path,
         content_hash=source.content_hash or '',
         size_bytes=source.size_bytes,
-        updated_at=datetime.utcnow(),
+        updated_at=utc_now(),
     )
     db.session.add(node_copy)
     db.session.flush()

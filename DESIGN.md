@@ -203,20 +203,20 @@
 
 ```
 前端 smartUploadFile(file):
-  1) file.size ≤ 64MB 且浏览器支持 → Web Crypto 计算整文件 SHA-256
+  1) 计算整文件 SHA-256，大文件按 4 MiB 分块读取
   2) POST /upload/check（fileName/fileSize/contentHash）
      ├─ 命中(FileBlob 存在 + 物理文件在 + 配额够) → 秒传：ref_count+1，直接建节点，结束
      └─ 未命中 ↓
   3) file.size ≤ 8MB → POST /upload 整文件直传
-     └─ _store_blob_from_bytes：sha256 → 命中复用/新建 blobs/<xx>/<hash>，ref_count+1
+     └─ _store_blob：sha256 → 命中复用/新建 blobs/<xx>/<hash>，ref_count+1
   4) 否则 → 分片：
      init → 逐个 POST /chunk（失败重试 3 次，退避 600ms×n）→ complete
-     └─ 合并流式 sha256 → 去重复用或 _promote_merged_file → 建节点 → 删会话
+     └─ 合并流式 sha256 → _store_blob 去重或落盘 → 建节点 → 删会话
   进度阶段：hashing → instant | uploading → merging → done
 ```
 
 要点：
-- 客户端仅对 ≤64MB 文件计算整文件哈希；更大文件跳过秒传，由服务端合并后去重（`admin/src/api/uploader.js:9-11,17-30`）。
+- 客户端对不超过 4 MiB 的文件优先使用 Web Crypto，其余情况使用增量 SHA-256。续传会话按用户、目录、文件名、大小、分片参数和指纹匹配。服务端在入库前校验合并结果与客户端指纹。旧客户端未提供指纹时，只能按其余字段匹配。
 - 分片大小默认 4MB，服务端接受范围 256KB–16MB，单文件上限 2GB（`chunk_upload.py:31-33,48-53`）。
 - 去重判定同时检查 `FileBlob` 记录与物理文件是否存在，避免“有记录无文件”的假命中（`file_manager.py:274-279`、`chunk_upload.py:162-169`）。
 
@@ -291,7 +291,7 @@ restore:  RecycleRecord → 根目录 FileNode（重名 -恢复N），删回收�
 
 | # | 场景 | 处理策略（依据代码） |
 |---|---|---|
-| 1 | 重复文件（同内容不同名） | `_store_blob_from_bytes` / 合并路径命中 `content_hash` 且物理文件存在 → 复用、仅 `ref_count+1`，不新增物理文件（`file_manager.py:269-298`） |
+| 1 | 重复文件（同内容不同名） | `_store_blob` / 合并路径命中 `content_hash` 且物理文件存在 → 复用、仅 `ref_count+1`，不新增物理文件（`file_manager.py:269-298`） |
 | 2 | 秒传指纹合法但无记录 / 文件被外部删除 | `check_instant_upload` 校验 hash 长度=64、`FileBlob` 与物理文件均存在，否则 `instant=False` 回退正常上传（`file_manager.py:223-266`） |
 | 3 | 分块中断后续传 | `init` 复用同名同大小 UPLOADING 会话，`uploadedChunks` 告知已收索引，前端跳过（`chunk_upload.py:66-98`） |
 | 4 | 分片不完整就合并 | received 数不足 → 409「缺少 N 片」；合并时缺 `.part` → 409；合并后大小不符 → 会话置 FAILED 并清理（`chunk_upload.py:126-157`） |

@@ -8,16 +8,16 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import shutil
-from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from config import UPLOAD_DIR
+from db_time import utc_now
 from extensions import db
-from models import FileBlob, UploadSession, User
+from models import UploadSession, User
+from services import file_manager
 from services.file_manager import (
-    CHUNK_TMP_DIR,
     FileManagerError,
     PREVIEW_MIME_BY_EXTENSION,
     _create_file_node,
@@ -25,12 +25,14 @@ from services.file_manager import (
     _get_user_node,
     _normalize_client_filename,
     _resolve_duplicate_name,
+    _store_blob,
     ensure_root_folder,
 )
 
 _MIN_CHUNK_SIZE = 256 * 1024
 _MAX_CHUNK_SIZE = 16 * 1024 * 1024
 _MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
+_MAX_CHUNKS = _MAX_TOTAL_BYTES // _MIN_CHUNK_SIZE
 
 
 def init_chunk_upload(user_id: int, payload: dict) -> dict:
@@ -39,7 +41,13 @@ def init_chunk_upload(user_id: int, payload: dict) -> dict:
     chunk_size = _to_int(payload.get('chunkSize')) or 4 * 1024 * 1024
     total_chunks = _to_int(payload.get('totalChunks'))
     parent_id = payload.get('parentId')
-    content_hash = str(payload.get('contentHash', '')).strip().lower()
+    content_hash = str(payload.get('contentHash') or '').strip().lower()
+    if content_hash and not re.fullmatch(r'[0-9a-f]{64}', content_hash):
+        raise FileManagerError('SHA-256 格式无效', code=400)
+    if parent_id is not None:
+        parent_id = _to_int(parent_id)
+        if not parent_id:
+            raise FileManagerError('上传目录无效', code=400)
 
     if not file_name:
         raise FileManagerError('文件名不能为空', code=400)
@@ -52,8 +60,11 @@ def init_chunk_upload(user_id: int, payload: dict) -> dict:
     if not total_chunks or total_chunks <= 0:
         total_chunks = (total_bytes + chunk_size - 1) // chunk_size
 
+    if total_chunks > min(total_bytes, _MAX_CHUNKS) or total_chunks * chunk_size < total_bytes:
+        raise FileManagerError('分片数量无效', code=400)
+
     root = ensure_root_folder(user_id)
-    parent = root if parent_id is None else _get_user_node(user_id, int(parent_id))
+    parent = root if parent_id is None else _get_user_node(user_id, parent_id)
     if parent.node_type != 'folder':
         raise FileManagerError('上传目录不存在', code=404)
 
@@ -63,11 +74,15 @@ def init_chunk_upload(user_id: int, payload: dict) -> dict:
     if user.used_space_bytes + total_bytes > user.space_limit_bytes:
         raise FileManagerError('存储空间不足，上传失败', code=409)
 
-    # 续传：同用户 + 同名 + 同大小的进行中会话直接复用
+    # 续传必须匹配目标目录、分片方式及客户端提供的内容指纹。
     session = (
         UploadSession.query.filter_by(
             user_id=user_id,
             file_name=file_name,
+            parent_id=parent.id,
+            expected_hash=content_hash,
+            chunk_size=chunk_size,
+            total_chunks=total_chunks,
             total_bytes=total_bytes,
             status='UPLOADING',
         )
@@ -84,6 +99,7 @@ def init_chunk_upload(user_id: int, payload: dict) -> dict:
             total_bytes=total_bytes,
             chunk_size=chunk_size,
             total_chunks=total_chunks,
+            expected_hash=content_hash,
             received_chunks='',
             status='UPLOADING',
         )
@@ -102,10 +118,12 @@ def save_chunk(user_id: int, upload_token: str, chunk_index: int, chunk_bytes: b
     session = _get_session(user_id, upload_token)
     if not chunk_bytes:
         raise FileManagerError('分片内容为空', code=400)
+    if len(chunk_bytes) > min(session.chunk_size, session.total_bytes):
+        raise FileManagerError('分片内容超出声明大小', code=400)
     if chunk_index < 0 or chunk_index >= session.total_chunks:
         raise FileManagerError('分片序号超出范围', code=400)
 
-    session_dir = CHUNK_TMP_DIR / session.upload_token
+    session_dir = file_manager.CHUNK_TMP_DIR / session.upload_token
     session_dir.mkdir(parents=True, exist_ok=True)
     (session_dir / f'{chunk_index}.part').write_bytes(chunk_bytes)
 
@@ -113,7 +131,7 @@ def save_chunk(user_id: int, upload_token: str, chunk_index: int, chunk_bytes: b
     if chunk_index not in received:
         received.append(chunk_index)
     session.received_chunks = ','.join(str(index) for index in sorted(received))
-    session.updated_at = datetime.utcnow()
+    session.updated_at = utc_now()
     db.session.commit()
 
     return {
@@ -127,10 +145,10 @@ def complete_chunk_upload(user_id: int, upload_token: str) -> dict:
     session = _get_session(user_id, upload_token)
     received = _parse_received(session.received_chunks)
     if len(received) != session.total_chunks:
-        missing = [index for index in range(session.total_chunks) if index not in received]
-        raise FileManagerError(f'分片不完整，缺少 {len(missing)} 片，请续传后再合并', code=409)
+        missing = session.total_chunks - len(received)
+        raise FileManagerError(f'分片不完整，缺少 {missing} 片，请续传后再合并', code=409)
 
-    session_dir = CHUNK_TMP_DIR / session.upload_token
+    session_dir = file_manager.CHUNK_TMP_DIR / session.upload_token
     merged_path = session_dir / 'merged.bin'
 
     # 合并分片并流式计算 SHA-256
@@ -150,31 +168,14 @@ def complete_chunk_upload(user_id: int, upload_token: str) -> dict:
                     hasher.update(block)
                     merged_size += len(block)
 
-    if merged_size != session.total_bytes:
-        shutil.rmtree(session_dir, ignore_errors=True)
-        session.status = 'FAILED'
-        db.session.commit()
-        raise FileManagerError('合并后文件大小与预期不符，请重新上传', code=409)
-
     content_hash = hasher.hexdigest()
-
-    # 去重：内容指纹已存在且物理文件在，则丢弃合并结果直接复用
-    blob = FileBlob.query.filter_by(content_hash=content_hash).first()
-    if blob and blob.storage_rel_path:
-        absolute_path = UPLOAD_DIR / Path(blob.storage_rel_path)
-        if absolute_path.exists() and absolute_path.is_file():
-            storage_rel_path = blob.storage_rel_path
-            blob.ref_count = (blob.ref_count or 0) + 1
-            blob.updated_at = datetime.utcnow()
-            shutil.rmtree(session_dir, ignore_errors=True)
-        else:
-            storage_rel_path = _promote_merged_file(merged_path, content_hash, blob)
-    else:
-        storage_rel_path = _promote_merged_file(merged_path, content_hash, None)
+    if merged_size != session.total_bytes:
+        _fail_upload(session, session_dir, '合并后文件大小与预期不符，请重新上传')
+    if session.expected_hash and content_hash != session.expected_hash:
+        _fail_upload(session, session_dir, '文件 SHA-256 与预期不符，请重新上传')
 
     parent = _get_user_node(user_id, session.parent_id) if session.parent_id else ensure_root_folder(user_id)
     if parent.node_type != 'folder':
-        shutil.rmtree(session_dir, ignore_errors=True)
         raise FileManagerError('上传目录不存在', code=404)
 
     # 配额复查（会话期间可能有其他上传）
@@ -182,11 +183,9 @@ def complete_chunk_upload(user_id: int, upload_token: str) -> dict:
     if not user:
         raise FileManagerError('用户不存在', code=404)
     if user.used_space_bytes + session.total_bytes > user.space_limit_bytes:
-        shutil.rmtree(session_dir, ignore_errors=True)
-        session.status = 'FAILED'
-        db.session.commit()
-        raise FileManagerError('存储空间不足，上传失败', code=409)
+        _fail_upload(session, session_dir, '存储空间不足，上传失败')
 
+    storage_rel_path = _store_blob(content_hash, merged_path)
     safe_name = _resolve_duplicate_name(user_id, parent.id, session.file_name)
     extension = _extract_extension(safe_name)
 
@@ -211,26 +210,11 @@ def complete_chunk_upload(user_id: int, upload_token: str) -> dict:
     return _serialize_node(node, 0, is_favorite=False)
 
 
-def _promote_merged_file(merged_path: Path, content_hash: str, blob: FileBlob | None) -> str:
-    rel_path = str(Path('blobs') / content_hash[:2] / content_hash)
-    absolute_path = UPLOAD_DIR / Path(rel_path)
-    absolute_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(merged_path), str(absolute_path))
-
-    if blob:
-        blob.storage_rel_path = rel_path
-        blob.size_bytes = absolute_path.stat().st_size
-        blob.updated_at = datetime.utcnow()
-    else:
-        db.session.add(
-            FileBlob(
-                content_hash=content_hash,
-                size_bytes=absolute_path.stat().st_size,
-                storage_rel_path=rel_path,
-                ref_count=1,
-            )
-        )
-    return rel_path
+def _fail_upload(session: UploadSession, session_dir: Path, message: str) -> None:
+    session.status = 'FAILED'
+    db.session.commit()
+    shutil.rmtree(session_dir, ignore_errors=True)
+    raise FileManagerError(message, code=409)
 
 
 def _get_session(user_id: int, upload_token: str) -> UploadSession:

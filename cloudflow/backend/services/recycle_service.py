@@ -1,9 +1,6 @@
-from datetime import datetime
-from pathlib import Path
-
 from sqlalchemy import func
 
-from config import UPLOAD_DIR
+from db_time import utc_now
 from extensions import db
 from models import FileNode, RecycleRecord
 from services.file_manager import FileManagerError, ensure_root_folder, release_storage_reference
@@ -26,7 +23,7 @@ def restore_recycle_item(user_id: int, recycle_id: int) -> dict:
         storage_rel_path=record.storage_rel_path or '',
         content_hash=record.content_hash or '',
         size_bytes=record.size_bytes,
-        updated_at=datetime.utcnow(),
+        updated_at=utc_now(),
     )
 
     db.session.add(restored)
@@ -76,7 +73,7 @@ def batch_restore_recycle_items(user_id: int, recycle_ids: list[int]) -> dict:
 
 def clear_recycle_bin(user_id: int) -> dict:
     records = RecycleRecord.query.filter_by(user_id=user_id).all()
-    references = [(record.storage_rel_path or '', record.content_hash or '') for record in records]
+    references = {(record.storage_rel_path or '', record.content_hash or '') for record in records}
 
     count = len(records)
     if count:
