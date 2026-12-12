@@ -1,25 +1,25 @@
 <template>
   <UserLayout
     title="文件管理"
-    description="统一管理目录、文件操作与 AI 分析入口。上传支持秒传、分片断点续传与内容去重；AI 分析支持文档与图片。"
+    description="点击文件名预览或打开目录，勾选文件执行批量操作。"
     :items="userNavItems"
   >
     <section class="manager-toolbar card">
       <div class="path-block">
         <div class="top-actions">
-          <button type="button" class="back-btn" :disabled="!canGoBack" @click="goBack">返回上级</button>
-          <button type="button" class="plain-btn" @click="openUploadDialog">上传文件</button>
+          <button type="button" class="back-btn" v-if="canGoBack" @click="goBack">返回上级</button>
+          <button type="button" class="plain-btn primary" :disabled="uploadTask.active" @click="openUploadDialog">上传文件</button>
           <button type="button" class="plain-btn" :disabled="uploadTask.active" @click="openMultiUploadDialog">
             批量上传
           </button>
           <button type="button" class="plain-btn" @click="createFolder">新建文件夹</button>
-          <button type="button" class="plain-btn" :disabled="!selectedSingleFile" @click="downloadSelected">
+          <button type="button" class="plain-btn" v-if="selectedSingleFile" @click="downloadSelected">
             下载选中文件
           </button>
-          <button type="button" class="plain-btn" :disabled="!selectedSingleFile" @click="toggleFavoriteSelected">
+          <button type="button" class="plain-btn" v-if="selectedSingleFile" @click="toggleFavoriteSelected">
             {{ selectedSingleFile?.isFavorite ? '取消收藏' : '收藏文件' }}
           </button>
-          <button type="button" class="plain-btn" :disabled="selectedNodeIds.length === 0" @click="batchDeleteSelected">
+          <button type="button" class="plain-btn" v-if="selectedNodeIds.length" @click="batchDeleteSelected">
             批量删除（{{ selectedNodeIds.length }}）
           </button>
         </div>
@@ -38,10 +38,10 @@
         <div class="query-tools">
           <div class="search-box">
             <input v-model.trim="keywordInput" type="text" class="search-input" placeholder="搜索当前目录文件名" @keyup.enter="applySearch" />
-            <button type="button" class="search-btn" @click="applySearch">
-              <span class="btn-icon">🔍</span>
+            <button type="button" class="search-btn" aria-label="搜索" @click="applySearch">
+              <Search aria-hidden="true" />
             </button>
-            <button type="button" class="clear-btn" :disabled="!keyword" @click="clearSearch">
+            <button type="button" class="clear-btn" aria-label="清空搜索" :disabled="!keyword" @click="clearSearch">
               <span class="btn-icon">✕</span>
             </button>
           </div>
@@ -78,17 +78,15 @@
             </div>
           </div>
         </div>
-        <p class="path-text">当前目录：{{ currentPathText }}</p>
       </div>
 
-      <div class="toolbar-actions">
+      <div v-if="clipboard" class="toolbar-actions">
         <button type="button" class="paste-btn" :disabled="!canPasteInCurrent" @click="pasteToCurrent">
           粘贴到当前目录
         </button>
-        <p v-if="clipboard" class="clipboard-tip">
+        <p class="clipboard-tip">
           剪贴板：{{ clipboard.mode === 'copy' ? '复制' : '剪切' }} {{ clipboard.name }}
         </p>
-        <p v-else class="clipboard-tip">剪贴板为空</p>
       </div>
     </section>
 
@@ -127,7 +125,7 @@
       <div v-else-if="filteredEntries.length > 0" class="list-grid">
         <div class="grid-head">
           <span class="checkbox-col">
-            <input type="checkbox" :checked="isAllSelected" @change="toggleSelectAll" />
+            <input type="checkbox" aria-label="全选" :checked="isAllSelected" @change="toggleSelectAll" />
           </span>
           <span>名称</span>
           <span>类型</span>
@@ -151,11 +149,11 @@
           :draggable="item.type === 'file'"
         >
           <span class="checkbox-col" @click.stop>
-            <input type="checkbox" :checked="selectedNodeIds.includes(item.id)" @change="toggleRowSelection(item.id)" />
+            <input type="checkbox" :aria-label="item.name" :checked="selectedNodeIds.includes(item.id)" @change="toggleRowSelection(item.id)" />
           </span>
 
-          <button type="button" class="name-cell" @dblclick.stop="openEntry(item)">
-            <span class="entry-icon" :class="item.type">{{ item.type === 'folder' ? 'DIR' : 'FILE' }}</span>
+          <button type="button" class="name-cell" @click.stop="openEntry(item)" :title="item.name">
+            <component :is="item.type === 'folder' ? Folder : Document" class="entry-icon" :class="item.type" aria-hidden="true" />
             <strong>{{ item.name }}</strong>
           </button>
 
@@ -204,6 +202,7 @@
 </template>
 
 <script setup>
+import { Folder, Document, Search } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -272,7 +271,6 @@ const draggingId = ref('')
 const dragOverId = ref('')
 
 const canGoBack = computed(() => breadcrumbs.value.length > 1)
-const currentPathText = computed(() => breadcrumbs.value.map((item) => item.name).join(' / ') || '我的文件')
 const canPasteInCurrent = computed(() => canPasteToFolder(currentFolderId.value))
 const filteredEntries = computed(() =>
   entries.value.filter((item) => {
@@ -979,620 +977,84 @@ const onDrop = async (event, item) => {
 </script>
 
 <style scoped>
-/* 动画定义 */
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.card { background: white; border: 1px solid var(--line); border-radius: 12px; min-width: 0; box-shadow: none; }
+.card::before { display: none; }
+.card:hover, button:hover { transform: none; box-shadow: none; }
+.manager-toolbar { padding: 20px 24px; }
+.top-actions, .breadcrumbs, .query-tools, .toolbar-actions, .actions, .filter-group, .filter-item, .list-header, .name-cell {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
 }
-
-@keyframes slideIn {
-  from {
-    opacity: 0;
-    transform: translateX(-20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+.top-actions button, .paste-btn, .filter-select, .search-input {
+  font: inherit; font-size: 14px; color: var(--ink); background: white;
+  border: 1px solid #ccd7e6; border-radius: 7px; height: 38px; padding: 0 14px;
 }
-
-@keyframes spin {
-  0% {
-    transform: rotate(0deg);
-  }
-  100% {
-    transform: rotate(360deg);
-  }
+button:disabled { cursor: default; opacity: .6; }
+.top-actions button.primary { background: var(--brand); border-color: var(--brand); color: white; font-weight: 600; }
+.top-actions button:hover:not(:disabled), .filter-select:hover { border-color: var(--brand); }
+.hidden-input { display: none; }
+.breadcrumbs { margin: 18px 0 12px; color: var(--muted); }
+.crumb, .search-btn, .clear-btn, .name-cell, .actions button {
+  font: inherit; color: var(--brand); padding: 0; border: 0; background: none; border-radius: 2px;
 }
-
-.animate-fade-in {
-  animation: fadeIn 0.6s ease-out forwards;
-  opacity: 0;
-}
-
-.animate-slide-in {
-  animation: slideIn 0.6s ease-out forwards;
-  opacity: 0;
-}
-
-.card {
-  border-radius: 16px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
-  transition: all 0.3s ease;
-  position: relative;
-  overflow: hidden;
-}
-
-.card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 4px;
-  background: linear-gradient(90deg, #3b82f6, #0ea5e9);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 0.3s ease;
-}
-
-.card:hover::before {
-  transform: scaleX(1);
-}
-
-.card:hover {
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
-  transform: translateY(-2px);
-}
-
-.manager-toolbar {
-  padding: 20px;
+.crumb:disabled { opacity: 1; color: var(--ink); font-weight: 600; }
+.crumb { overflow-wrap: anywhere; }
+.query-tools { justify-content: space-between; gap: 14px; }
+.search-box { position: relative; flex: 1; min-width: min(235px, 100%); max-width: 460px; }
+.search-input { width: 100%; padding: 0 40px; }
+.search-btn, .clear-btn { position: absolute; top: 0; width: 38px; height: 38px; color: var(--muted); display: grid; place-items: center; }
+.search-btn { left: 0; }
+.search-btn svg { width: 18px; }
+.clear-btn { right: 0; }
+.filter-item { font-size: 13px; color: var(--muted); gap: 7px; }
+.filter-item select { width: auto; font-size: 13px; padding: 0 8px; }
+.filter-group { gap: 18px; }
+.toolbar-actions { margin-top: 14px; overflow-wrap: anywhere; }
+.manager-list { overflow: hidden; padding: 0; }
+.list-header { padding: 19px 24px; justify-content: space-between; }
+.list-header h3 { margin: 0; font-size: 17px; font-weight: 600; }
+.list-header span { color: var(--muted); font-size: 13px; }
+.grid-head, .grid-row {
   display: grid;
-  grid-template-columns: 1.4fr 1fr;
-  gap: 16px;
-  margin-bottom: 20px;
+  grid-template-columns: 24px minmax(140px, 1.5fr) .58fr .58fr minmax(128px, 1fr) minmax(273px, 1.5fr);
+  align-items: center; gap: 12px; padding: 14px 23px;
+  border-top: 1px solid #e8edf5; color: var(--muted); font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.grid-head { background: #f7f9fc; padding-block: 11px; }
+.grid-row:hover, .grid-row.selected { background: #f4f8ff; }
+.grid-row.dragging { opacity: .55; }
+.grid-row.drag-over { outline: 2px dashed var(--brand); outline-offset: -3px; }
+.checkbox-col input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand); }
+.name-cell { color: var(--ink); flex-wrap: nowrap; font-size: 15px; min-width: 0; text-align: left; }
+.name-cell:hover, .actions button:hover { color: var(--brand); text-decoration: underline; }
+.name-cell strong { font-size: inherit; margin: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.entry-icon { flex: none; width: 22px; color: #536b8a; }
+.entry-icon.folder { color: var(--brand); }
+.actions { gap: 4px 14px; }
+.actions button { color: #305b92; min-height: 34px; }
+.actions button.danger { color: #af3342; }
+@media (max-width: 1170px) {
+  .grid-head, .grid-row { grid-template-columns: 22px minmax(110px,1fr) 80px 85px 140px; }
+  .grid-head span:last-child { display: none; }
+  .actions { grid-column: 2 / -1; }
+}
+@media (max-width: 720px) {
+  .manager-toolbar, .list-header { padding: 14px; }
+  .top-actions { gap: 7px; }
+  .top-actions button { font-size: 13px; padding: 0 9px; }
+  .filter-group { width: 100%; gap: 8px; }
+  .filter-item { display: grid; flex: 1; gap: 4px; min-width: 0; }
+  .filter-item select { width: 100%; padding: 0 3px; }
+  .breadcrumbs { margin: 12px 0 8px; }
+  .search-box { max-width: none; }
+  .grid-head { display: flex; gap: 8px; padding: 10px 14px; }
+  .grid-head span:nth-child(n+3) { display: none; }
+  .grid-row { grid-template-columns: 18px 1fr 1fr; padding: 14px; gap: 7px 9px; }
+  .name-cell { grid-column: 2 / -1; }
+  .grid-row > span:nth-child(3) { grid-column: 2; }
+  .grid-row > span:nth-child(5) { grid-column: 2 / -1; }
+  .actions { gap: 4px 12px; }
 }
-
-.path-block {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.top-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.back-btn,
-.paste-btn,
-.crumb,
-.plain-btn {
-  width: fit-content;
-  border: 1px solid #d1d5db;
-  border-radius: 10px;
-  background: #ffffff;
-  color: #111827;
-  padding: 8px 12px;
-  font-size: 12px;
-  line-height: 1.2;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.back-btn:hover,
-.paste-btn:hover,
-.crumb:hover,
-.plain-btn:hover {
-  background: #f8fafc;
-  border-color: #94a3b8;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-}
-
-.back-btn:disabled,
-.paste-btn:disabled,
-.crumb:disabled,
-.plain-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-  transform: none;
-  box-shadow: none;
-}
-
-.back-btn.danger,
-.plain-btn.danger {
-  border-color: #fecaca;
-  color: #b91c1c;
-}
-
-.back-btn.danger:hover,
-.plain-btn.danger:hover {
-  background: #fef2f2;
-  border-color: #fca5a5;
-}
-
-.btn-icon {
-  font-size: 14px;
-}
-
-.hidden-input {
-  display: none;
-}
-
-.breadcrumbs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.crumb {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  padding: 6px 10px;
-  border-radius: 8px;
-}
-
-.crumb-icon {
-  font-size: 14px;
-}
-
-.separator {
-  color: #64748b;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.query-tools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 16px;
-  background: rgba(255, 255, 255, 0.8);
-  border-radius: 16px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-  backdrop-filter: blur(8px);
-  transition: all 0.3s ease;
-}
-
-.query-tools:hover {
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
-  transform: translateY(-2px);
-}
-
-.search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 280px;
-}
-
-.search-input {
-  width: 100%;
-  height: 44px;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 16px;
-  padding: 0 56px 0 20px;
-  font-size: 14px;
-  outline: none;
-  transition: all 0.3s ease;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-
-.search-input::placeholder {
-  color: #94a3b8;
-  font-size: 14px;
-}
-
-.search-input:focus {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1), inset 0 1px 2px rgba(0, 0, 0, 0.05);
-  transform: translateY(-1px);
-  background: #ffffff;
-}
-
-.search-btn,
-.clear-btn {
-  position: absolute;
-  right: 12px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  padding: 8px;
-  border-radius: 12px;
-  transition: all 0.3s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #64748b;
-}
-
-.search-btn {
-  right: 52px;
-}
-
-.search-btn:hover,
-.clear-btn:hover {
-  background: #f1f5f9;
-  color: #334155;
-  transform: scale(1.1);
-}
-
-.search-btn:active,
-.clear-btn:active {
-  transform: scale(0.95);
-}
-
-.filter-group {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.filter-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #475569;
-  font-size: 13px;
-  background: rgba(255, 255, 255, 0.7);
-  padding: 8px 16px;
-  border-radius: 12px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  transition: all 0.3s ease;
-}
-
-.filter-item:hover {
-  background: #ffffff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-  transform: translateY(-1px);
-}
-
-.filter-label {
-  font-weight: 600;
-  color: #334155;
-  white-space: nowrap;
-}
-
-.filter-select {
-  height: 36px;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 10px;
-  padding: 0 16px;
-  background: rgba(255, 255, 255, 0.9);
-  font-size: 13px;
-  transition: all 0.3s ease;
-  outline: none;
-  cursor: pointer;
-  min-width: 120px;
-}
-
-.filter-select:focus {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1);
-  transform: translateY(-1px);
-  background: #ffffff;
-}
-
-.filter-select option {
-  padding: 12px;
-  font-size: 13px;
-  background: #ffffff;
-  color: #334155;
-}
-
-.filter-select option:hover {
-  background: #f1f5f9;
-}
-
-/* 响应式调整 */
-@media (max-width: 768px) {
-  .query-tools {
-    flex-direction: column;
-    align-items: stretch;
-    padding: 12px;
-  }
-  
-  .search-box {
-    min-width: auto;
-  }
-  
-  .filter-group {
-    justify-content: space-between;
-  }
-  
-  .filter-item {
-    flex: 1;
-    justify-content: space-between;
-    padding: 6px 12px;
-  }
-  
-  .filter-select {
-    min-width: 100px;
-  }
-}
-
-.path-text,
-.clipboard-tip {
-  margin: 0;
-  font-size: 12px;
-  color: #64748b;
-}
-
-.toolbar-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 8px;
-}
-
-.paste-btn {
-  padding: 10px 16px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.manager-list {
-  padding: 20px;
-  margin-bottom: 20px;
-}
-
-.list-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.list-header h3 {
-  margin: 0;
-  color: #0f172a;
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.list-header span {
-  color: #64748b;
-  font-size: 13px;
-  background: #f1f5f9;
-  padding: 4px 12px;
-  border-radius: 16px;
-}
-
-.list-grid {
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  overflow: hidden;
-  background: #ffffff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-}
-
-.grid-head,
-.grid-row {
-  display: grid;
-  grid-template-columns: 40px 1.3fr 0.6fr 0.7fr 0.8fr 2fr;
-  gap: 12px;
-  align-items: center;
-  padding: 12px 16px;
-}
-
-.grid-head {
-  background: #f8fafc;
-  color: #475569;
-  font-size: 13px;
-  font-weight: 600;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.grid-row {
-  border-bottom: 1px solid #f1f5f9;
-  min-height: 48px;
-  font-size: 13px;
-  color: #334155;
-  transition: all 0.3s ease;
-}
-
-.grid-row:last-child {
-  border-bottom: 0;
-}
-
-.grid-row.selected {
-  background: #eaf2ff;
-  border-left: 4px solid #3b82f6;
-}
-
-.grid-row:hover {
-  background: #f8fafc;
-  transform: translateX(4px);
-}
-
-/* 拖动相关样式 */
-.grid-row.dragging {
-  opacity: 0.5;
-  transform: scale(0.98);
-  transition: all 0.2s ease;
-}
-
-.grid-row.drag-over {
-  background: #e0f2fe;
-  border-left: 4px solid #0ea5e9;
-  transform: translateX(8px);
-  transition: all 0.2s ease;
-}
-
-.grid-row.drag-over .entry-icon.folder {
-  background: #dbeafe;
-  color: #3b82f6;
-  transform: scale(1.1);
-  transition: all 0.2s ease;
-}
-
-/* 拖动动画 */
-@keyframes drag {}
-
-/* 确保拖动时的光标样式 */
-[draggable="true"] {
-  cursor: grab;
-}
-
-[draggable="true"]:active {
-  cursor: grabbing;
-}
-
-.checkbox-col {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.checkbox-col input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  accent-color: #3b82f6;
-  cursor: pointer;
-}
-
-.name-cell {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
-  min-width: 0;
-  transition: all 0.3s ease;
-}
-
-.name-cell:hover {
-  transform: translateX(4px);
-}
-
-.entry-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14px;
-  flex-shrink: 0;
-  transition: all 0.3s ease;
-}
-
-.entry-icon.folder {
-  background: #fef3c7;
-  color: #f59e0b;
-}
-
-.entry-icon.file {
-  background: #dbeafe;
-  color: #3b82f6;
-}
-
-.name-cell strong {
-  color: #0f172a;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.favorite-badge {
-  font-size: 14px;
-  margin-left: 6px;
-  animation: pulse 2s infinite;
-}
-
-@keyframes pulse {
-  0%, 100% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.2);
-  }
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.action-btn {
-  border: 1px solid #d1d5db;
-  border-radius: 8px;
-  background: #ffffff;
-  color: #334155;
-  padding: 6px 10px;
-  font-size: 12px;
-  line-height: 1.2;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.action-btn:hover {
-  background: #f8fafc;
-  border-color: #94a3b8;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-}
-
-.action-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-  transform: none;
-  box-shadow: none;
-}
-
-.action-btn.danger {
-  border-color: #fecaca;
-  color: #b91c1c;
-}
-
-.action-btn.danger:hover {
-  background: #fef2f2;
-  border-color: #fca5a5;
-}
-
-.action-btn.ai-btn {
-  border-color: #bfdbfe;
-  color: #1d4ed8;
-}
-
-.action-btn.ai-btn:hover {
-  background: #eff6ff;
-  border-color: #93c5fd;
-}
-
 .loading-state,
 .error-state,
 .empty-state {
@@ -1741,68 +1203,6 @@ const onDrop = async (event, item) => {
 .preview-content video:hover {
   transform: scale(1.02);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.15);
-}
-
-@media (max-width: 1320px) {
-  .manager-toolbar {
-    grid-template-columns: 1fr;
-  }
-
-  .grid-head {
-    display: none;
-  }
-
-  .grid-row {
-    grid-template-columns: 1fr;
-    gap: 12px;
-    padding: 16px;
-  }
-
-  .checkbox-col {
-    justify-content: flex-start;
-  }
-
-  .actions {
-    justify-content: flex-start;
-  }
-}
-
-@media (max-width: 768px) {
-  .manager-toolbar,
-  .manager-list {
-    padding: 16px;
-  }
-
-  .top-actions {
-    gap: 6px;
-  }
-
-  .back-btn,
-  .paste-btn,
-  .crumb,
-  .plain-btn {
-    padding: 6px 10px;
-    font-size: 11px;
-  }
-
-  .search-input {
-    width: 100%;
-    height: 36px;
-  }
-
-  .filter-group {
-    gap: 8px;
-  }
-
-  .filter-item {
-    font-size: 11px;
-  }
-
-  .filter-select {
-    height: 28px;
-    padding: 0 8px;
-    font-size: 11px;
-  }
 }
 
 .upload-progress-card {

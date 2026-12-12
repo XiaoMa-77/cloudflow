@@ -1,21 +1,12 @@
 # CloudFlow 云流端
 
-> 面向个人与团队的智能云盘系统：内容寻址存储 + 语义检索 + 多模态 AI 分析
+在自己的服务器上管理文件。上传中断后可以续传，重复内容共用存储。需要在文档中找答案时，再配置语义搜索和带引用的问答。
 
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
-![Flask](https://img.shields.io/badge/Flask-3.x-000000?logo=flask&logoColor=white)
-![Vue](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-3-003B57?logo=sqlite&logoColor=white)
-[![CI](https://github.com/XiaoMa-77/cloudflow/actions/workflows/ci.yml/badge.svg)](https://github.com/XiaoMa-77/cloudflow/actions/workflows/ci.yml)
+[本地启动](#快速开始) · [手机界面](docs/images/files-mobile.png) · [存储与接口设计](DESIGN.md) · [构建状态](https://github.com/XiaoMa-77/cloudflow/actions/workflows/ci.yml)
 
-CloudFlow 是一个前后端分离的云盘系统，在传统网盘能力（文件管理、分享、回收站、待办）之上，引入了三项核心智能化能力：
+![CloudFlow 文件列表、搜索与上传操作，使用本地演示数据](docs/images/files.png)
 
-- **去重秒传与分片续传**：SHA-256 内容寻址存储，相同文件秒级入库；大文件分片上传、断点续传
-- **RAG 语义搜索与智能问答**：文档向量化后支持自然语言检索，并基于检索片段生成带引用的答案
-- **多模态 AI 分析**：文档深度解析 + 图片视觉理解（OCR / 场景描述），分析结果自动进入语义索引
-
-> 设计与架构细节（背景、接口、数据流、边界场景、测试策略）见 [DESIGN.md](DESIGN.md)。
+单击文件夹名进入目录，点文件名查看预览。勾选文件后会出现批量操作。手机端可左右滑动顶部导航切换功能。
 
 ## 系统架构
 
@@ -62,15 +53,13 @@ flowchart LR
 
 ![登录页](docs/images/login.png)
 
-![工作台](docs/images/workspace.png)
-
 ### 文件管理：秒传与分片续传
 
-- 上传前计算 SHA-256，服务端已有相同内容时**秒级完成**（不重复占用存储）
+- 上传前计算 SHA-256，服务端已有相同内容时可跳过文件内容传输（不重复占用存储）
 - 大文件自动切换**分片上传**（默认 4MB/片），网络中断后可断点续传，分片失败自动重试
 - 内容寻址存储（`blobs/<hash前2位>/<hash>`），引用计数管理，多人存同文件只占一份空间
 
-![文件管理](docs/images/files.png)
+续传会匹配用户、目录、文件名、大小、分片配置和内容摘要。自建客户端应在初始化时传入 `contentHash`（SHA-256）。合并时服务端重算摘要并核对。旧客户端未传摘要时，无法据此区分同名、同大小的不同内容。
 
 ### 语义搜索与智能问答（RAG）
 
@@ -85,8 +74,6 @@ flowchart LR
 - 文档（txt / md / doc / docx / csv / xls / xlsx / pdf）：深度解析，输出结构化分析报告（执行摘要 → 核心解析 → 行动建议）
 - 图片（jpg / png / gif / webp）：视觉大模型识别场景要素与图内文字（OCR），输出标签建议
 - 分析异步执行（任务队列），完成后自动进入语义索引，图片同样可被语义搜索命中
-
-![AI 分析](docs/images/ai-analysis.png)
 
 ### 安全与其他
 
@@ -110,7 +97,7 @@ flowchart LR
 ### 环境要求
 
 - Python 3.10+
-- Node.js 18+（构建前端）
+- Node.js 20.19+（20.x）或 22.12 及以上（构建前端）
 
 ### 1. 配置并启动后端
 
@@ -123,11 +110,14 @@ python app.py
 
 后端默认运行在 `http://localhost:8080`，启动时自动初始化数据库并创建演示账号（`user` / `123456`，管理端 `admin` / `123456`）。
 
-### 2. 构建前端
+演示账号仅供本地试用，部署前请更改默认密码和密钥。
+
+### 2. 在仓库根目录另开终端，构建前端
 
 ```bash
 cd cloudflow/admin
-npm install
+npm ci
+npm test
 npm run build
 ```
 
