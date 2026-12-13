@@ -1,5 +1,12 @@
 # CloudFlow 云流端
 
+[![CI](https://github.com/XiaoMa-77/cloudflow/actions/workflows/ci.yml/badge.svg)](https://github.com/XiaoMa-77/cloudflow/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/XiaoMa-77/cloudflow)](https://github.com/XiaoMa-77/cloudflow/releases)
+[![Vue 3 + Flask](https://img.shields.io/badge/Stack-Vue%203%20%2B%20Flask-42b883)](DESIGN.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+[中文](README.md) · [English](README_EN.md) · [更新日志](CHANGELOG.md)
+
 在自己的服务器上管理文件。上传中断后可以续传，重复内容共用存储。需要在文档中找答案时，再配置语义搜索和带引用的问答。
 
 [本地启动](#快速开始) · [手机界面](docs/images/files-mobile.png) · [存储与接口设计](DESIGN.md) · [构建状态](https://github.com/XiaoMa-77/cloudflow/actions/workflows/ci.yml)
